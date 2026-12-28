@@ -1,0 +1,76 @@
+name: Installation Smoke
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  installation-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out installation repository
+        uses: actions/checkout@v4
+
+      # Bump this SHA when the installation smoke suite changes.
+      - name: Check out integration tests
+        uses: actions/checkout@v4
+        with:
+          repository: project-openan/integration-test
+          ref: 6817b7bb99b4fb417c6a1b31870ea9b70e46b20e
+          path: integration-test
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install test dependencies
+        run: python -m pip install -r integration-test/e2e/openan-installation/requirements.txt
+
+      - name: Run online VM installation smoke cases
+        working-directory: integration-test/e2e
+        env:
+          OPENAN_INSTALL_MACHINE_PROFILE: online-vm
+          OPENAN_INSTALL_REPO_PATH: ${{ github.workspace }}
+        run: >-
+          python -m pytest openan-installation/binary/test_binary_install.py
+          -m smoke --junitxml="$RUNNER_TEMP/installation-smoke.xml"
+
+      - name: Require both smoke cases to pass without skips
+        if: always()
+        run: |
+          python - "$RUNNER_TEMP/installation-smoke.xml" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          report = Path(sys.argv[1])
+          if not report.is_file():
+              raise SystemExit(f"JUnit report was not produced: {report}")
+
+          cases = ET.parse(report).findall(".//testcase")
+          skipped = sum(case.find("skipped") is not None for case in cases)
+          failed = sum(case.find("failure") is not None for case in cases)
+          errors = sum(case.find("error") is not None for case in cases)
+          print(f"collected={len(cases)} passed={len(cases) - skipped - failed - errors} skipped={skipped} failed={failed} errors={errors}")
+          if len(cases) != 2 or skipped or failed or errors:
+              raise SystemExit("Expected exactly two passing online installation smoke cases with no skips")
+          PY
+
+      - name: Upload smoke test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: installation-smoke-evidence
+          path: |
+            ${{ runner.temp }}/installation-smoke.xml
+            integration-test/e2e/evidence/openan-installation/
+          if-no-files-found: warn
+          retention-days: 7
