@@ -3,7 +3,6 @@ name: OSV-Scanner
 on:
   pull_request:
     branches: [main]
-  workflow_dispatch:
 
 concurrency:
   group: osv-scanner-${{ github.ref }}
@@ -11,7 +10,6 @@ concurrency:
 
 jobs:
   scan:
-    timeout-minutes: 15
     permissions:
       actions: read
       contents: read
